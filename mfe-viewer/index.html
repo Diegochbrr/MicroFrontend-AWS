@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Arnés Aislado · MFE Viewer (Vue 3)</title>
+    <style>
+      body {
+        font-family: system-ui, -apple-system, sans-serif;
+        background: #f1f5f9;
+        margin: 0;
+        padding: 2rem;
+        color: #0f172a;
+      }
+      .harness {
+        max-width: 860px;
+        margin: 0 auto;
+        display: grid;
+        gap: 1.25rem;
+      }
+      .sim-box {
+        background: #1e293b;
+        color: #f8fafc;
+        padding: 1rem 1.25rem;
+        border-radius: 12px;
+        font-size: 0.85rem;
+      }
+      .sim-box button {
+        margin-top: 0.5rem;
+        margin-right: 0.5rem;
+        padding: 0.4rem 0.75rem;
+        border-radius: 6px;
+        border: none;
+        background: #34d399;
+        color: #0f172a;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      pre {
+        background: #0f172a;
+        padding: 0.65rem;
+        border-radius: 8px;
+        overflow-x: auto;
+        font-size: 0.78rem;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="harness">
+      <div class="sim-box">
+        <strong>Modo de prueba aislada (Cuenta C · MFE Viewer)</strong>
+        <div>Simula eventos emitidos por el Editor y observa los todo:selected salientes:</div>
+        <button id="btn-sim-created">Simular todo:created (refresca lista)</button>
+        <button id="btn-sim-deleted">Simular todo:deleted (todo-1)</button>
+        <pre id="event-log">Haz clic en una tarea para ver el evento todo:selected...</pre>
+      </div>
+
+      <todo-viewer api-url="http://localhost:4000/dev/todos"></todo-viewer>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+    <script type="module">
+      const log = document.getElementById('event-log');
+      window.addEventListener('todo:selected', (e) => {
+        log.textContent = `[Emitido] todo:selected:\n${JSON.stringify(e.detail, null, 2)}`;
+      });
+
+      document.getElementById('btn-sim-created').addEventListener('click', () => {
+        window.dispatchEvent(new CustomEvent('todo:created', { detail: { id: 'sim' } }));
+      });
+
+      document.getElementById('btn-sim-deleted').addEventListener('click', () => {
+        window.dispatchEvent(new CustomEvent('todo:deleted', { detail: { id: 'todo-1' } }));
+      });
+    </script>
+  </body>
+</html>

@@ -1,0 +1,284 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Nivel Excelente - Infraestructura de 3 Microfrontends independientes:
+  3 Buckets S3 Privados + 3 Origin Access Control (OAC) + 3 Distribuciones CloudFront HTTPS + Politica CORS
+
+Parameters:
+  NameSuffix:
+    Type: String
+    Default: diego
+    Description: Sufijo identificador para los nombres unicos de los 3 buckets S3
+
+Resources:
+  # =========================================================================
+  # POLITICAS COMPARTIDAS DE CLOUDFRONT (Cache respetando Cache-Control + CORS)
+  # =========================================================================
+  OriginCacheControlPolicy:
+    Type: AWS::CloudFront::CachePolicy
+    Properties:
+      CachePolicyConfig:
+        Name: !Sub "${AWS::StackName}-origin-cache-control"
+        Comment: Respeta Cache-Control de S3 (1 anio para assets con hash, 0s para JSON y entradas)
+        MinTTL: 0
+        DefaultTTL: 5
+        MaxTTL: 31536000
+        ParametersInCacheKeyAndForwardedToOrigin:
+          EnableAcceptEncodingGzip: true
+          EnableAcceptEncodingBrotli: true
+          CookiesConfig:
+            CookieBehavior: none
+          HeadersConfig:
+            HeaderBehavior: none
+          QueryStringsConfig:
+            QueryStringBehavior: none
+
+  MfeCorsResponseHeadersPolicy:
+    Type: AWS::CloudFront::ResponseHeadersPolicy
+    Properties:
+      ResponseHeadersPolicyConfig:
+        Name: !Sub "${AWS::StackName}-mfe-cors-policy"
+        Comment: Permite import() dinamico ES Module cross-origin desde el Shell
+        CorsConfig:
+          AccessControlAllowCredentials: false
+          AccessControlAllowHeaders:
+            Items:
+              - "*"
+          AccessControlAllowMethods:
+            Items:
+              - GET
+              - HEAD
+              - OPTIONS
+          AccessControlAllowOrigins:
+            Items:
+              - "*"
+          AccessControlMaxAgeSec: 3600
+          OriginOverride: true
+
+  # =========================================================================
+  # PIEZA 1: SHELL (Bucket S3 Privado + OAC + CloudFront)
+  # =========================================================================
+  ShellBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "mfe-shell-${NameSuffix}-${AWS::AccountId}"
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  ShellOAC:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub "${AWS::StackName}-shell-oac"
+        Description: OAC exclusivo para el bucket privado del Shell
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  ShellDistribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: "MFE Pieza 1 - Shell Anfitrion (Lit 3)"
+        DefaultRootObject: index.html
+        HttpVersion: http2
+        PriceClass: PriceClass_100
+        Origins:
+          - Id: ShellS3Origin
+            DomainName: !GetAtt ShellBucket.RegionalDomainName
+            OriginAccessControlId: !GetAtt ShellOAC.Id
+            S3OriginConfig:
+              OriginAccessIdentity: ""
+        DefaultCacheBehavior:
+          TargetOriginId: ShellS3Origin
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods:
+            - GET
+            - HEAD
+            - OPTIONS
+          CachedMethods:
+            - GET
+            - HEAD
+          Compress: true
+          CachePolicyId: !Ref OriginCacheControlPolicy
+
+  ShellBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref ShellBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowCloudFrontShellOAC
+            Effect: Allow
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action: s3:GetObject
+            Resource: !Sub "${ShellBucket.Arn}/*"
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub "arn:aws:cloudfront::${AWS::AccountId}:distribution/${ShellDistribution}"
+
+  # =========================================================================
+  # PIEZA 2: MFE EDITOR (Bucket S3 Privado + OAC + CloudFront con CORS)
+  # =========================================================================
+  EditorBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "mfe-editor-${NameSuffix}-${AWS::AccountId}"
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  EditorOAC:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub "${AWS::StackName}-editor-oac"
+        Description: OAC exclusivo para el bucket privado de MFE Editor
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  EditorDistribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: "MFE Pieza 2 - Todo Editor (React 18)"
+        HttpVersion: http2
+        PriceClass: PriceClass_100
+        Origins:
+          - Id: EditorS3Origin
+            DomainName: !GetAtt EditorBucket.RegionalDomainName
+            OriginAccessControlId: !GetAtt EditorOAC.Id
+            S3OriginConfig:
+              OriginAccessIdentity: ""
+        DefaultCacheBehavior:
+          TargetOriginId: EditorS3Origin
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods:
+            - GET
+            - HEAD
+            - OPTIONS
+          CachedMethods:
+            - GET
+            - HEAD
+          Compress: true
+          CachePolicyId: !Ref OriginCacheControlPolicy
+          ResponseHeadersPolicyId: !Ref MfeCorsResponseHeadersPolicy
+
+  EditorBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref EditorBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowCloudFrontEditorOAC
+            Effect: Allow
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action: s3:GetObject
+            Resource: !Sub "${EditorBucket.Arn}/*"
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub "arn:aws:cloudfront::${AWS::AccountId}:distribution/${EditorDistribution}"
+
+  # =========================================================================
+  # PIEZA 3: MFE VIEWER (Bucket S3 Privado + OAC + CloudFront con CORS)
+  # =========================================================================
+  ViewerBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "mfe-viewer-${NameSuffix}-${AWS::AccountId}"
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  ViewerOAC:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub "${AWS::StackName}-viewer-oac"
+        Description: OAC exclusivo para el bucket privado de MFE Viewer
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  ViewerDistribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: "MFE Pieza 3 - Todo Viewer (Vue 3)"
+        HttpVersion: http2
+        PriceClass: PriceClass_100
+        Origins:
+          - Id: ViewerS3Origin
+            DomainName: !GetAtt ViewerBucket.RegionalDomainName
+            OriginAccessControlId: !GetAtt ViewerOAC.Id
+            S3OriginConfig:
+              OriginAccessIdentity: ""
+        DefaultCacheBehavior:
+          TargetOriginId: ViewerS3Origin
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods:
+            - GET
+            - HEAD
+            - OPTIONS
+          CachedMethods:
+            - GET
+            - HEAD
+          Compress: true
+          CachePolicyId: !Ref OriginCacheControlPolicy
+          ResponseHeadersPolicyId: !Ref MfeCorsResponseHeadersPolicy
+
+  ViewerBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref ViewerBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowCloudFrontViewerOAC
+            Effect: Allow
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action: s3:GetObject
+            Resource: !Sub "${ViewerBucket.Arn}/*"
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub "arn:aws:cloudfront::${AWS::AccountId}:distribution/${ViewerDistribution}"
+
+Outputs:
+  ShellBucketName:
+    Value: !Ref ShellBucket
+  ShellDistributionId:
+    Value: !Ref ShellDistribution
+  ShellUrl:
+    Description: URL publica HTTPS del Shell
+    Value: !Sub "https://${ShellDistribution.DomainName}"
+
+  EditorBucketName:
+    Value: !Ref EditorBucket
+  EditorDistributionId:
+    Value: !Ref EditorDistribution
+  EditorModuleUrl:
+    Description: URL publica HTTPS del modulo ES todo-editor.js
+    Value: !Sub "https://${EditorDistribution.DomainName}/todo-editor.js"
+
+  ViewerBucketName:
+    Value: !Ref ViewerBucket
+  ViewerDistributionId:
+    Value: !Ref ViewerDistribution
+  ViewerModuleUrl:
+    Description: URL publica HTTPS del modulo ES todo-viewer.js
+    Value: !Sub "https://${ViewerDistribution.DomainName}/todo-viewer.js"

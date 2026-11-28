@@ -1,0 +1,12 @@
+{
+  "name": "todo-microfrontends-aws",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Actividad AWS Serverless: Shell (Lit) + MFE Editor (React) + MFE Viewer (Vue 3) sobre S3 y CloudFront",
+  "scripts": {
+    "install:all": "npm --prefix shell install && npm --prefix mfe-editor install && npm --prefix mfe-viewer install",
+    "build:all": "npm --prefix mfe-editor run build && npm --prefix mfe-viewer run build && npm --prefix shell run build",
+    "start:mock-api": "node mock-api/server.mjs",
+    "start:local-cluster": "node mock-api/cluster.mjs"
+  }
+}

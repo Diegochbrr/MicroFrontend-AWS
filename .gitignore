@@ -1,0 +1,28 @@
+# Dependencias
+node_modules/
+**/node_modules/
+
+# Artefactos compilados y caché de SAM
+shell/dist/
+mfe-editor/dist/
+mfe-viewer/dist/
+**/.aws-sam/
+**/samconfig.toml
+
+# Material guía, entregables académicos y paquetes locales
+ENTREGA/
+*.zip
+docs/*PLANTILLA*
+**/*.example.json
+
+# Variables de entorno y credenciales locales
+.env
+.env.*
+*.pem
+credentials
+.aws/
+
+# Sistema operativo e IDE
+.DS_Store
+Thumbs.db
+*.log

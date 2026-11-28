@@ -1,0 +1,21 @@
+{
+  "Name": "mfe-cors-response-headers-policy",
+  "Comment": "Permite que el Shell importe módulos ES cross-origin desde CloudFront",
+  "CorsConfig": {
+    "AccessControlAllowOrigins": {
+      "Quantity": 1,
+      "Items": ["*"]
+    },
+    "AccessControlAllowHeaders": {
+      "Quantity": 1,
+      "Items": ["*"]
+    },
+    "AccessControlAllowMethods": {
+      "Quantity": 2,
+      "Items": ["GET", "HEAD"]
+    },
+    "AccessControlAllowCredentials": false,
+    "AccessControlMaxAgeSec": 3000,
+    "OriginOverride": true
+  }
+}

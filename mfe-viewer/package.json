@@ -1,0 +1,19 @@
+{
+  "name": "mfe-viewer",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Microfrontend Viewer (<todo-viewer>) construido con Vue 3 defineCustomElement y Shadow DOM.",
+  "scripts": {
+    "dev": "vite --port 3002",
+    "build": "vite build",
+    "preview": "vite preview --port 3002"
+  },
+  "dependencies": {
+    "vue": "^3.5.13"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^5.2.1",
+    "vite": "^6.2.0"
+  }
+}

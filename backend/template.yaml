@@ -1,0 +1,192 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Parte 2 - Backend Serverless TODO orientado a eventos:
+  API Gateway + Lambda + DynamoDB + SNS + SQS (con DLQ) + Tabla de Auditoria (/history)
+
+Globals:
+  Function:
+    Runtime: nodejs20.x
+    Architectures:
+      - x86_64
+    Timeout: 15
+    MemorySize: 256
+    Environment:
+      Variables:
+        TODOS_TABLE: !Ref TodosTable
+        HISTORY_TABLE: !Ref TodoHistoryTable
+        EVENTS_TOPIC_ARN: !Ref TodoEventsTopic
+
+Resources:
+  # 1. API Gateway REST con CORS habilitado
+  TodoRestApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      Name: todo-mfe-serverless-api
+      StageName: dev
+      Cors:
+        AllowMethods: "'GET,POST,PUT,DELETE,OPTIONS'"
+        AllowHeaders: "'Content-Type,X-Amz-Date,Authorization,X-Api-Key,X-Amz-Security-Token'"
+        AllowOrigin: "'*'"
+      GatewayResponses:
+        DEFAULT_4XX:
+          ResponseParameters:
+            Headers:
+              Access-Control-Allow-Origin: "'*'"
+              Access-Control-Allow-Headers: "'Content-Type,Authorization'"
+              Access-Control-Allow-Methods: "'GET,POST,PUT,DELETE,OPTIONS'"
+        DEFAULT_5XX:
+          ResponseParameters:
+            Headers:
+              Access-Control-Allow-Origin: "'*'"
+              Access-Control-Allow-Headers: "'Content-Type,Authorization'"
+              Access-Control-Allow-Methods: "'GET,POST,PUT,DELETE,OPTIONS'"
+
+  # 2. Tabla principal de tareas (DynamoDB)
+  TodosTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "${AWS::StackName}-todos"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: id
+          KeyType: HASH
+
+  # 3. Tabla de auditoria de eventos (DynamoDB) para GET /todos/{id}/history
+  TodoHistoryTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "${AWS::StackName}-history"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: todoId
+          AttributeType: S
+        - AttributeName: sortKey
+          AttributeType: S
+      KeySchema:
+        - AttributeName: todoId
+          KeyType: HASH
+        - AttributeName: sortKey
+          KeyType: RANGE
+
+  # 4. Topico SNS de eventos de dominio
+  TodoEventsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub "${AWS::StackName}-events"
+
+  # 5. Cola DLQ + Cola SQS suscrita a SNS
+  TodoAuditDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub "${AWS::StackName}-audit-dlq"
+      MessageRetentionPeriod: 1209600
+
+  TodoAuditQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub "${AWS::StackName}-audit-queue"
+      VisibilityTimeout: 60
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt TodoAuditDLQ.Arn
+        maxReceiveCount: 3
+
+  TodoAuditQueuePolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues:
+        - !Ref TodoAuditQueue
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowSnsPublishToSqs
+            Effect: Allow
+            Principal:
+              Service: sns.amazonaws.com
+            Action: sqs:SendMessage
+            Resource: !GetAtt TodoAuditQueue.Arn
+            Condition:
+              ArnEquals:
+                aws:SourceArn: !Ref TodoEventsTopic
+
+  TodoTopicToQueueSubscription:
+    Type: AWS::SNS::Subscription
+    Properties:
+      TopicArn: !Ref TodoEventsTopic
+      Protocol: sqs
+      Endpoint: !GetAtt TodoAuditQueue.Arn
+
+  # 6. Lambda API REST (6 operaciones sobre /todos)
+  TodosApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: api.handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref TodosTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref TodoHistoryTable
+        - SNSPublishMessagePolicy:
+            TopicName: !GetAtt TodoEventsTopic.TopicName
+      Events:
+        CreateTodo:
+          Type: Api
+          Properties:
+            RestApiId: !Ref TodoRestApi
+            Path: /todos
+            Method: post
+        ListTodos:
+          Type: Api
+          Properties:
+            RestApiId: !Ref TodoRestApi
+            Path: /todos
+            Method: get
+        GetTodo:
+          Type: Api
+          Properties:
+            RestApiId: !Ref TodoRestApi
+            Path: /todos/{id}
+            Method: get
+        UpdateTodo:
+          Type: Api
+          Properties:
+            RestApiId: !Ref TodoRestApi
+            Path: /todos/{id}
+            Method: put
+        DeleteTodo:
+          Type: Api
+          Properties:
+            RestApiId: !Ref TodoRestApi
+            Path: /todos/{id}
+            Method: delete
+        GetTodoHistory:
+          Type: Api
+          Properties:
+            RestApiId: !Ref TodoRestApi
+            Path: /todos/{id}/history
+            Method: get
+
+  # 7. Lambda Consumidora SQS -> escribe en TodoHistoryTable
+  TodoAuditConsumerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: audit-consumer.handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref TodoHistoryTable
+      Events:
+        SqsAuditTrigger:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt TodoAuditQueue.Arn
+            BatchSize: 10
+
+Outputs:
+  ApiTodosBaseUrl:
+    Description: URL base publica del recurso /todos (para config.json del Shell)
+    Value: !Sub "https://${TodoRestApi}.execute-api.${AWS::Region}.amazonaws.com/dev/todos"
